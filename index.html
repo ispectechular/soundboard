@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>YouTube Soundboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --primary-blue: #4A7A92;
+    --soft-purple: #756A85;
+    --light-blue: #C2D6E1;
+    --pale-purple: #C4BFD0;
+  }
+  body {
+    margin: 0; padding: 0;
+    font-family: "Lexend", sans-serif;
+    display: flex; justify-content: center; align-items: center;
+    height: 100vh; background: transparent;
+  }
+  .board {
+    width: 100%; max-width: 480px;
+    background: rgba(255,255,255,0.7);
+    backdrop-filter: blur(10px);
+    padding: 24px; border-radius: 20px;
+    box-shadow: 0 10px 20px rgba(0,0,0,0.1);
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  h1 {
+    font-size: 1.6rem; margin: 0;
+    color: var(--primary-blue); font-weight: 700;
+  }
+  .grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(110px,1fr)); gap: 12px;
+  }
+  .btn {
+    background: rgba(255,255,255,0.85);
+    border: 2px solid var(--primary-blue);
+    border-radius: 14px;
+    padding: 14px 12px; cursor: pointer;
+    font-weight: 600; color: var(--primary-blue);
+    font-size: 1rem;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+    transition: 0.15s ease;
+  }
+  .btn:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 8px 18px rgba(0,0,0,0.12);
+    border-color: var(--soft-purple);
+  }
+  #addBtn {
+    background: none;
+    border: 2px dashed var(--primary-blue);
+    color: var(--primary-blue);
+    font-size: 2rem;
+    height: 60px;
+  }
+  .modal {
+    position: fixed; top: 0; left: 0; right:0; bottom:0;
+    background: rgba(0,0,0,0.4);
+    display: none; justify-content: center; align-items: center;
+  }
+  .modal-content {
+    background: white; padding: 20px;
+    border-radius: 16px; width: 300px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  input {
+    padding: 10px;
+    border: 2px solid var(--primary-blue);
+    border-radius: 10px;
+    font-family: "Lexend";
+  }
+  .saveBtn {
+    background: var(--primary-blue);
+    border: none; color: white;
+    padding: 10px;
+    border-radius: 10px;
+    font-weight: 600; cursor: pointer;
+  }
+</style>
+<script src="https://www.youtube.com/iframe_api"></script>
+</head>
+<body>
+<div class="board">
+  <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+    <h1>Soundboard</h1>
+    <button id="addBtn" style="width:22px; height:22px; border-radius:50%; border:none; background:#bbb; color:#444; font-size:1rem; display:flex; justify-content:center; align-items:center; cursor:pointer;">+</button>
+  </div>
+  <div class="grid" id="buttonGrid"></div>
+  
+</div>
+
+<div class="modal" id="modal">
+  <div class="modal-content" style="position:relative;">
+    <button id="closeModal" style="position:absolute; top:8px; right:10px; background:none; border:none; font-size:1.2rem; color:#666; cursor:pointer;">✕</button>
+    <input id="labelInput" placeholder="Label" />
+    <input id="urlInput" placeholder="YouTube URL" />
+    <label style="font-size:0.8rem;color:#555;">Start Time</label>
+<div style="display:flex; gap:6px;">
+  <input id="startMin" placeholder="MM" style="width:60px;" />
+  <input id="startSec" placeholder="SS.ss" style="width:80px;" />
+</div>
+
+<label style="font-size:0.8rem;color:#555;">End Time</label>
+<div style="display:flex; gap:6px;">
+  <input id="endMin" placeholder="MM" style="width:60px;" />
+  <input id="endSec" placeholder="SS.ss" style="width:80px;" />
+</div>
+
+    <button class="saveBtn" id="saveSound">Save</button>
+  </div>
+</div>
+
+<script>
+let savedSounds = JSON.parse(localStorage.getItem("ytSounds") || "[]");
+
+let defaultSounds = [
+  { label: "Calm Down", videoId: "Dkk9gvTmCXY", start: 50, end: 55 },
+  { label: "Shut Up!", videoId: "ty62YzGryU4", start: 67.5, end: 70.25 }
+];
+
+let sounds = [...defaultSounds, ...savedSounds];
+let players = {}; 
+let readyFlags = {};
+
+function parseTime(t){ let p=t.split(":"); return (+p[0]*60)+(+p[1]); }
+
+function renderButtons(){
+  const grid = document.getElementById("buttonGrid");
+  grid.innerHTML = "";
+  sounds.forEach((sound,index)=>{
+    const btn=document.createElement("button");
+    btn.className="btn";
+    btn.textContent=sound.label;
+
+    // play on normal click
+    btn.onclick = () => playClip(index);
+
+    // long‑press to edit
+    let pressTimer;
+    btn.addEventListener('mousedown', () => {
+      pressTimer = setTimeout(() => openEditModal(index), 1000);
+    });
+    btn.addEventListener('mouseup', () => clearTimeout(pressTimer));
+    btn.addEventListener('mouseleave', () => clearTimeout(pressTimer));
+
+    grid.appendChild(btn);
+  });
+}
+
+// ---- REBUILD PLAYERS EVERY TIME SOUNDS CHANGE ----
+function rebuildPlayers(){
+  // Remove old iframes
+  Object.keys(players).forEach(i => {
+    const el = document.getElementById(`player${i}`);
+    if(el) el.remove();
+  });
+
+  players = {}; 
+  readyFlags = {};
+
+  sounds.forEach((sound,i)=>{
+    const div=document.createElement("div");
+    div.id=`player${i}`;
+    div.style.width="1px";
+    div.style.height="1px";
+    div.style.opacity="0";
+    document.body.appendChild(div);
+
+    players[i]=new YT.Player(div.id,{
+      videoId:sound.videoId,
+      playerVars:{ controls:0, disablekb:1 },
+      events:{ onReady:()=>{ readyFlags[i]=true; } }
+    });
+  });
+}
+
+function onYouTubeIframeAPIReady(){
+  rebuildPlayers();
+}
+
+function playClip(i){
+  let s=sounds[i], p=players[i];
+  if(!p||!readyFlags[i]) return;
+  p.seekTo(s.start,true); 
+  p.playVideo();
+  let int=setInterval(()=>{
+    if(p.getCurrentTime()>=s.end){ p.pauseVideo(); clearInterval(int); }
+  },50);
+}
+
+renderButtons();
+
+function openEditModal(i){
+  const s = sounds[i];
+  document.getElementById("labelInput").value = s.label;
+  document.getElementById("urlInput").value = "https://www.youtube.com/watch?v=" + s.videoId;
+  document.getElementById("startMin").value = Math.floor(s.start / 60);
+  document.getElementById("startSec").value = (s.start % 60).toFixed(2);
+  document.getElementById("endMin").value = Math.floor(s.end / 60);
+  document.getElementById("endSec").value = (s.end % 60).toFixed(2);
+
+  document.getElementById("saveSound").dataset.editIndex = i;
+  document.getElementById("modal").style.display = "flex";
+}
+
+document.getElementById("addBtn").onclick=()=>{
+  document.getElementById("modal").style.display="flex";
+};
+
+document.getElementById("saveSound").onclick=()=>{
+  let label=document.getElementById("labelInput").value.trim();
+  let url=document.getElementById("urlInput").value.trim();
+  let start = (+document.getElementById("startMin").value * 60) + (+document.getElementById("startSec").value);
+  let end = (+document.getElementById("endMin").value * 60) + (+document.getElementById("endSec").value);
+  let videoId = new URL(url).searchParams.get("v");
+
+  let newSound={ label, videoId, start, end };
+
+  const editIndex = document.getElementById("saveSound").dataset.editIndex;
+  if(editIndex !== undefined){
+    if(editIndex < defaultSounds.length){
+      defaultSounds[editIndex] = newSound;
+    } else {
+      savedSounds[editIndex - defaultSounds.length] = newSound;
+    }
+    delete document.getElementById("saveSound").dataset.editIndex;
+  } else {
+    savedSounds.push(newSound);
+  }
+  localStorage.setItem("ytSounds", JSON.stringify(savedSounds));
+
+  sounds=[...defaultSounds,...savedSounds];
+  renderButtons();
+  rebuildPlayers();
+  document.getElementById("modal").style.display="none";
+};
+
+document.getElementById("closeModal").onclick=()=>{
+  document.getElementById("modal").style.display="none";
+};
+</script>
+</body>
+</html>
